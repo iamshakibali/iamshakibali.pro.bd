@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { animate, motion, useMotionValue, useReducedMotion, useInView } from "motion/react";
 
 // A cute blob buddy driven by a small physics sim. He drops in from above the
@@ -30,7 +31,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function FallingGuy({ play, className = "" }: { play: boolean; className?: string }) {
   const reduce = useReducedMotion() ?? false;
+  // rootRef is an invisible anchor in the page flow; the visible buddy lives
+  // in a <body> portal laid over it, so he renders above the fixed bottom
+  // progressive blur (the page content is its own stacking context under it)
   const rootRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
   const inView = useInView(rootRef, { once: true, amount: 0.6 });
 
   // body transforms the sim writes every frame
@@ -330,9 +336,9 @@ export function FallingGuy({ play, className = "" }: { play: boolean; className?
         void sleep(1000).then(() => {
           // let the last puffs fade
           gone.current = true;
-          if (rootRef.current) {
-            rootRef.current.style.opacity = "0";
-            rootRef.current.style.pointerEvents = "none";
+          if (layerRef.current) {
+            layerRef.current.style.opacity = "0";
+            layerRef.current.style.pointerEvents = "none";
           }
           resolve();
         });
@@ -344,7 +350,7 @@ export function FallingGuy({ play, className = "" }: { play: boolean; className?
   useEffect(() => {
     if (!play || !inView || played.current || !rootRef.current) return;
     played.current = true;
-    rootRef.current.style.opacity = "1";
+    if (layerRef.current) layerRef.current.style.opacity = "1";
     if (reduce) {
       void wave();
       return;
@@ -408,14 +414,48 @@ export function FallingGuy({ play, className = "" }: { play: boolean; className?
     busy.current = false;
   };
 
+  useEffect(() => setMounted(true), []);
+
+  // keep the portal layer glued to the anchor: same document position, and
+  // hidden whenever the anchor is (lg-only, invisible during the 3D view)
+  useLayoutEffect(() => {
+    if (!mounted) return;
+    const sync = () => {
+      const a = rootRef.current;
+      const l = layerRef.current;
+      if (!a || !l) return;
+      const r = a.getBoundingClientRect();
+      const cs = getComputedStyle(a);
+      l.style.left = `${r.left + window.scrollX}px`;
+      l.style.top = `${r.top + window.scrollY}px`;
+      l.style.display = cs.display === "none" ? "none" : "block";
+      l.style.visibility = cs.visibility;
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(document.body);
+    window.addEventListener("resize", sync);
+    // the anchor's section fades/slides in; settle onto its final spot
+    const t = setTimeout(sync, 700);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", sync);
+      clearTimeout(t);
+    };
+  }, [mounted, className, play]);
+
   return (
-    <div
-      ref={rootRef}
-      aria-hidden
-      className={`cursor-pointer select-none opacity-0 ${className}`}
-      onPointerEnter={() => played.current && void wave()}
-      onClick={hop}
-    >
+    <>
+      <div ref={rootRef} aria-hidden className={`pointer-events-none h-10 w-11 ${className}`} />
+      {mounted &&
+        createPortal(
+          <div
+            ref={layerRef}
+            aria-hidden
+            className="absolute z-30 cursor-pointer select-none opacity-0"
+            onPointerEnter={() => played.current && void wave()}
+            onClick={hop}
+          >
       {/* smoke layer: static, so puffs hang where they were made */}
       <div ref={smokeRef} className="pointer-events-none absolute left-0 top-0" />
       <motion.div className="relative" style={{ x, y }}>
@@ -463,6 +503,9 @@ export function FallingGuy({ play, className = "" }: { play: boolean; className?
       </motion.div>
       </motion.div>
       </motion.div>
-    </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
