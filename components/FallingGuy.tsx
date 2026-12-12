@@ -27,6 +27,8 @@ const RUN_TAU = 0.35; // time constant of his acceleration to top speed, s
 const MAX_CADENCE = 8.5; // strides per second at full tilt
 const DRAG_LEAN = 7; // forward lean held at top speed (pushing against drag), deg
 
+const FLOOR_MARGIN = 80; // cards must sit this far above the viewport bottom for him to land on them
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function FallingGuy({ play, className = "" }: { play: boolean; className?: string }) {
@@ -360,8 +362,12 @@ export function FallingGuy({ play, className = "" }: { play: boolean; className?
       const box = rootRef.current!.getBoundingClientRect();
       // second landing: the top of the craft cards below, if they're there
       const floorEl = document.querySelector<HTMLElement>("[data-guy-ground]");
-      const below = floorEl ? floorEl.getBoundingClientRect().top - box.bottom : 0;
-      const grounds = below > 40 ? [0, below] : [0];
+      const floorTop = floorEl ? floorEl.getBoundingClientRect().top : Infinity;
+      const below = floorTop - box.bottom;
+      // on short screens (13" laptops) the cards sit below the fold: dropping
+      // onto them would carry him out of view, so he stays on the note instead
+      const cardsOnScreen = floorTop < window.innerHeight - FLOOR_MARGIN;
+      const grounds = below > 40 && cardsOnScreen ? [0, below] : [0];
       const impact = await simulate({ y: -(box.top + 90), vy: 0, rot: -30, w: 560, grounds });
       if (impact > DIZZY_IMPACT) {
         setDizzy(true);
